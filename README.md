@@ -2,8 +2,8 @@
 # Big Data Project – What drives a football team's victory?
 
 ## Authors
-- <MONERO>, <Mathyas> (Onyxia ID: `<m-monero-ece>`)
-- <Haddad>, <Dimitri> (Onyxia ID: `<user2>`)
+- MONERO, Mathyas (Onyxia ID: `<m-monero-ece>`)
+- Haddad, Dimitri (Onyxia ID: `<user2>`)
 
 Group: `<Gr11>`
 
