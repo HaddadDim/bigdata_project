@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.key
+data/raw/
+data/*.csv
+data.zip
+out/
+spark-warehouse/
