@@ -10,6 +10,7 @@
 - pandas
 - requests
 - Access to Onyxia S3 storage
+-Environment variable FOOTBALL_BUCKET set to the bucket name given in "S3 Paths"
 
 ## Dataset
 - Name: Football-Data.co.uk Match Statistics
@@ -19,7 +20,7 @@
 - Format: CSV
 - Number of raw datasets: 15
 - Total raw data size: 2.39 MB
-- License: To be confirmed with the data provider
+
 - Download date: December 8, 2026
 
 ## Problem Statement
@@ -30,10 +31,10 @@ The objective is to identify statistical factors
 associated with team performance and match outcomes.
 
 ## S3 Paths
-- Bucket: To be configured
-- Bronze: s3://YOUR_BUCKET/bronze/
-- Silver: s3://YOUR_BUCKET/silver/
-- Gold: s3://YOUR_BUCKET/gold/
+- Bucket: <bucket_name>
+- Bronze: s3://bucket_name/bronze/
+- Silver: s3://bucket_name/silver/
+- Gold: s3://bucket_name/gold/
 
 ## Procedure for Reproduction
 1. Clone this repository.
