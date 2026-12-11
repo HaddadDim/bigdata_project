@@ -1,14 +1,20 @@
 """
-Gold layer - indicateurs football
+Gold layer - football indicators
 
-Entree : Silver (Parquet)
-Sorties (Parquet + une copie CSV lisible de chaque table) :
-  league_season_summary   : par championnat et par saison
-  league_summary          : par championnat (3 saisons cumulees)
-  team_season_table       : classement par equipe et par saison (points, buts, tirs)
-  shots_goals_correlation : lien entre tirs / tirs cadres et buts marques (par equipe-saison)
+Input  : Silver (Parquet)
+Output : Parquet + a readable CSV copy of each table:
+  league_season_summary   : per league and per season
+  league_summary          : per league (3 seasons combined)
+  team_season_table       : standings per team and per season (points, goals, shots)
+  shots_goals_correlation : relation between shots / shots on target and goals (per team-season)
 
-Lancement :
+Parquet tables are written to <gold>/<name>, CSV copies to <gold>_csv/<name>
+(e.g. s3a://<BUCKET>/gold/ and s3a://<BUCKET>/gold_csv/).
+
+Usage:
+  export FOOTBALL_BUCKET=<your-bucket>
+  spark-submit src/build_gold.py
+or, with explicit paths:
   spark-submit src/build_gold.py --silver s3a://<BUCKET>/silver/ --gold s3a://<BUCKET>/gold/
 """
 import argparse
@@ -18,10 +24,16 @@ from pyspark.sql import SparkSession, Window, functions as F
 
 
 def parse_args():
-    bucket = os.environ.get("FOOTBALL_BUCKET", "YOUR_BUCKET")
+    # The bucket name comes from the FOOTBALL_BUCKET environment variable,
+    # unless full paths are given with --silver / --gold.
+    bucket = os.environ.get("FOOTBALL_BUCKET")
     p = argparse.ArgumentParser(description="Silver -> Gold (football)")
-    p.add_argument("--silver", default=f"s3a://{bucket}/silver/")
-    p.add_argument("--gold", default=f"s3a://{bucket}/gold/")
+    p.add_argument("--silver", default=f"s3a://{bucket}/silver/" if bucket else None,
+                   required=not bucket,
+                   help="Silver Parquet folder (default: s3a://$FOOTBALL_BUCKET/silver/)")
+    p.add_argument("--gold", default=f"s3a://{bucket}/gold/" if bucket else None,
+                   required=not bucket,
+                   help="Gold output folder (default: s3a://$FOOTBALL_BUCKET/gold/)")
     return p.parse_args()
 
 
@@ -32,7 +44,7 @@ def r2(c):
 def write(df, gold, name):
     base = gold.rstrip("/")
     df.write.mode("overwrite").parquet(f"{base}/{name}")
-    # copie CSV (1 seul fichier) pour avoir un resultat lisible / telechargeable
+    # CSV copy (single file) to get a readable / downloadable result
     (df.coalesce(1).write.mode("overwrite").option("header", True).csv(f"{base}_csv/{name}"))
     print(f"\n--- {name} ---")
     df.show(60, truncate=False)
@@ -41,7 +53,7 @@ def write(df, gold, name):
 def main():
     args = parse_args()
     spark = (SparkSession.builder.appName("FootballGold")
-             .config("spark.sql.shuffle.partitions", "8")   # petit jeu de donnees (2 Mo)
+             .config("spark.sql.shuffle.partitions", "8")   # small dataset (2 MB)
              .getOrCreate())
     spark.conf.set("spark.sql.ansi.enabled", "false")
 
@@ -67,7 +79,7 @@ def main():
     league_season = summary(["Season", "League"])
     league = summary(["League"])
 
-    # --- Classement par equipe et saison (vue "une ligne par equipe et par match") ---
+    # --- Standings per team and season (one row per team and per match) ---
     home = matches.select(
         "Season", "League", F.col("HomeTeam").alias("Team"),
         F.col("FTHG").alias("GF"), F.col("FTAG").alias("GA"),
@@ -95,7 +107,7 @@ def main():
                           "GoalsFor", "GoalsAgainst", "GoalDiff", "Points", "Shots", "ShotsOnTarget")
                   .orderBy("Season", "League", "Rank"))
 
-    # --- Relation tirs / buts (une observation = une equipe sur une saison) ---
+    # --- Shots / goals relationship (one observation = one team over one season) ---
     per_match = (teams
                  .withColumn("GoalsPerMatch", F.col("GoalsFor") / F.col("Played"))
                  .withColumn("ShotsPerMatch", F.col("Shots") / F.col("Played"))
@@ -119,7 +131,7 @@ def main():
     write(team_table, args.gold, "team_season_table")
     write(corr, args.gold, "shots_goals_correlation")
 
-    print(f"\nGold ecrit dans {args.gold} (et copies CSV dans {args.gold.rstrip('/')}_csv/)")
+    print(f"\nGold written to {args.gold} (CSV copies in {args.gold.rstrip('/')}_csv/)")
     spark.stop()
 
 
