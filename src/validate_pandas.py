@@ -1,14 +1,14 @@
 """
-Validation independante (pandas) des indicateurs Gold.
+Independent validation (pandas) of the Gold indicators.
 
-Recalcule, SANS Spark et depuis les CSV bruts, les indicateurs de league_season_summary.
-Difference volontaire de methode : le % de victoires a domicile est calcule ici a partir de la
-colonne FTR (resultat officiel), alors que Gold le calcule en comparant FTHG et FTAG.
+Recomputes, WITHOUT Spark and from the raw CSV files, the league_season_summary indicators.
+Deliberate difference in method: the home win % is computed here from the FTR column
+(official result), whereas Gold computes it by comparing FTHG and FTAG.
 
-Usage :
+Usage:
   python src/validate_pandas.py --raw-dir data/raw
   python src/validate_pandas.py --raw-dir data/raw --gold gold_csv/league_season_summary
-      (--gold : dossier ou fichier CSV/Parquet de league_season_summary, pour comparer automatiquement)
+      (--gold: folder or CSV/Parquet file of league_season_summary, to compare automatically)
 """
 import argparse
 import glob
@@ -56,20 +56,20 @@ def main():
     a = ap.parse_args()
 
     ref = compute(a.raw_dir)
-    print("=== Valeurs pandas (independantes) ===")
+    print("=== pandas values (independent) ===")
     print(ref.to_string(index=False))
 
     if a.gold:
         gold = load_gold(a.gold)
         m = ref.merge(gold, on=["Season", "League"], suffixes=("_pandas", "_spark"))
         ok = True
-        print("\n=== Comparaison pandas vs PySpark ===")
+        print("\n=== Comparison pandas vs PySpark ===")
         for c in ["MatchCount", "TotalGoals", "AverageGoals", "HomeWinPct", "DrawPct", "AwayWinPct"]:
             diff = (m[c + "_pandas"] - m[c + "_spark"]).abs().max()
-            status = "OK" if diff < 0.011 else "ECART"
+            status = "OK" if diff < 0.011 else "MISMATCH"
             ok &= status == "OK"
-            print(f"{c:14s} ecart max = {diff:.4f}  {status}")
-        print("\nRESULTAT :", "VALIDATION REUSSIE" if ok and len(m) == len(ref) else "A VERIFIER")
+            print(f"{c:14s} max difference = {diff:.4f}  {status}")
+        print("\nRESULT:", "VALIDATION SUCCESSFUL" if ok and len(m) == len(ref) else "TO CHECK")
 
 
 if __name__ == "__main__":
