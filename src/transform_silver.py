@@ -1,20 +1,23 @@
 """
-Silver layer - Football-Data.co.uk (5 championnats x 3 saisons)
+Silver layer - Football-Data.co.uk (5 leagues x 3 seasons)
 
-Entree  : 15 CSV bruts (Bronze), nommes  <saison>_<championnat>.csv  (ex: 2223_E0.csv)
-Sortie  : un dataset Parquet (Silver), partitionne par Season
+Input  : 15 raw CSV files (Bronze), named <season>_<league>.csv (e.g. 2223_E0.csv)
+Output : one Parquet dataset (Silver), partitioned by Season
 
-Transformations :
-  1. lecture fichier par fichier (les colonnes different d'un fichier a l'autre)
-  2. nettoyage des noms de colonnes (BOM "i>>?Div" present dans les fichiers 2024-2025)
-  3. selection des colonnes "match" utiles (les colonnes de cotes bookmakers sont ecartees)
-  4. ajout des colonnes manquantes (valeur nulle) puis union par nom
-  5. ajout de Season et League (deduits du nom de fichier)
-  6. conversion des types : Date (dd/MM/yyyy) et colonnes numeriques en entier
-  7. suppression des lignes inutilisables et des doublons (cle = Div, Date, HomeTeam, AwayTeam)
-  8. rapport de qualite (lignes lues / ecartees / ecrites)
+Transformations:
+  1. read file by file (columns differ from one file to another)
+  2. clean column names (BOM "i>>?Div" present in the 2024-2025 files)
+  3. keep the useful "match" columns (bookmaker odds columns are dropped)
+  4. add missing columns (null values), then union by name
+  5. add Season and League (derived from the file name)
+  6. convert types: Date (dd/MM/yyyy) and numeric columns to integer
+  7. remove unusable rows and duplicates (key = Div, Date, HomeTeam, AwayTeam)
+  8. quality report (rows read / discarded / written)
 
-Lancement (voir README_PIPELINE.md) :
+Usage (see README.md):
+  export FOOTBALL_BUCKET=<your-bucket>
+  spark-submit src/transform_silver.py
+or, with explicit paths:
   spark-submit src/transform_silver.py --bronze s3a://<BUCKET>/bronze/ --silver s3a://<BUCKET>/silver/
 """
 import argparse
@@ -41,17 +44,21 @@ FINAL_ORDER = (["Season", "League", "Div", "Date", "Time", "HomeTeam", "AwayTeam
 
 
 def parse_args():
-    bucket = os.environ.get("FOOTBALL_BUCKET", "YOUR_BUCKET")
+    # The bucket name comes from the FOOTBALL_BUCKET environment variable,
+    # unless full paths are given with --bronze / --silver.
+    bucket = os.environ.get("FOOTBALL_BUCKET")
     p = argparse.ArgumentParser(description="Bronze -> Silver (football)")
-    p.add_argument("--bronze", default=f"s3a://{bucket}/bronze/",
-                   help="dossier contenant les 15 CSV (defaut: s3a://$FOOTBALL_BUCKET/bronze/)")
-    p.add_argument("--silver", default=f"s3a://{bucket}/silver/",
-                   help="dossier de sortie Parquet")
+    p.add_argument("--bronze", default=f"s3a://{bucket}/bronze/" if bucket else None,
+                   required=not bucket,
+                   help="folder containing the 15 CSV files (default: s3a://$FOOTBALL_BUCKET/bronze/)")
+    p.add_argument("--silver", default=f"s3a://{bucket}/silver/" if bucket else None,
+                   required=not bucket,
+                   help="Parquet output folder (default: s3a://$FOOTBALL_BUCKET/silver/)")
     return p.parse_args()
 
 
 def clean_name(name: str) -> str:
-    # BOM lu en windows-1252 => "ï»¿" ; BOM lu en UTF-8 => "\ufeff"
+    # BOM read as windows-1252 => "ï»¿" ; BOM read as UTF-8 => "\ufeff"
     return name.replace("\ufeff", "").replace("ï»¿", "").strip().replace(" ", "_")
 
 
@@ -59,8 +66,8 @@ def read_one(spark, bronze, season_code, league_code):
     path = f"{bronze.rstrip('/')}/{season_code}_{league_code}.csv"
     raw = (spark.read
            .option("header", True)
-           .option("inferSchema", False)          # tout en texte, on convertit nous-memes
-           .option("encoding", "ISO-8859-1")   # identique a windows-1252 pour les accents des noms d'equipes
+           .option("inferSchema", False)          # everything as text, we convert ourselves
+           .option("encoding", "ISO-8859-1")      # equivalent to windows-1252 for the accents in team names
            .csv(path))
     raw = raw.toDF(*[clean_name(c) for c in raw.columns])
     raw_rows = raw.count()
@@ -78,9 +85,9 @@ def read_one(spark, bronze, season_code, league_code):
 def main():
     args = parse_args()
     spark = (SparkSession.builder.appName("FootballSilverPipeline")
-             .config("spark.sql.shuffle.partitions", "8")   # petit jeu de donnees (2 Mo)
+             .config("spark.sql.shuffle.partitions", "8")   # small dataset (2 MB)
              .getOrCreate())
-    # Valeurs invalides -> null au lieu d'une erreur (comportement Spark 3 conserve sous Spark 4)
+    # Invalid values -> null instead of an error (Spark 3 behaviour kept under Spark 4)
     spark.conf.set("spark.sql.ansi.enabled", "false")
     spark.conf.set("spark.sql.legacy.timeParserPolicy", "CORRECTED")
 
@@ -88,7 +95,7 @@ def main():
     for s in SEASONS:
         for l in LEAGUES:
             df, n = read_one(spark, args.bronze, s, l)
-            print(f"  {s}_{l}.csv : {n} lignes")
+            print(f"  {s}_{l}.csv : {n} rows")
             frames.append(df)
             raw_total += n
 
@@ -100,31 +107,36 @@ def main():
     for c in INT_COLS:
         df = df.withColumn(c, F.col(c).cast("int"))
 
-    # Lignes inutilisables (pas d'equipe, de date ou de score)
+    # Rows that have a team but whose date is missing or could not be parsed.
+    # Computed BEFORE dropping unusable rows (afterwards this count would always be 0).
+    n_date_null = df.filter(F.col("Date").isNull() & F.col("HomeTeam").isNotNull()).count()
+
+    # Unusable rows (no team, date or score)
     required = ["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
     valid = df.dropna(subset=required)
     n_valid = valid.count()
 
-    # Doublons : un match est identifie par (Div, Date, HomeTeam, AwayTeam)
+    # Duplicates: a match is identified by (Div, Date, HomeTeam, AwayTeam)
     silver = valid.dropDuplicates(["Div", "Date", "HomeTeam", "AwayTeam"]).select(*FINAL_ORDER)
     silver.cache()
     n_silver = silver.count()
 
-    # Controle de coherence : FTR (H/D/A) doit correspondre aux buts
+    # Consistency check: FTR (H/D/A) must match the goals.
+    # eqNullSafe so that a null FTR is also counted as inconsistent.
     derived = (F.when(F.col("FTHG") > F.col("FTAG"), "H")
                 .when(F.col("FTHG") < F.col("FTAG"), "A").otherwise("D"))
-    n_incoherent = silver.filter(F.col("FTR") != derived).count()
+    n_incoherent = silver.filter(~F.col("FTR").eqNullSafe(derived)).count()
 
-    print("\n=== Rapport qualite Silver ===")
-    print(f"Lignes lues (Bronze)               : {raw_total}")
-    print(f"Ecartees (date/equipe/score manquant): {raw_total - n_valid}")
-    print(f"Doublons supprimes                 : {n_valid - n_silver}")
-    print(f"Lignes ecrites (Silver)            : {n_silver}")
-    print(f"FTR incoherent avec les buts       : {n_incoherent}")
-    print(f"Dates non converties (null)        : {silver.filter(F.col('Date').isNull()).count()}")
+    print("\n=== Silver quality report ===")
+    print(f"Rows read (Bronze)                      : {raw_total}")
+    print(f"Discarded (missing date/team/score)     : {raw_total - n_valid}")
+    print(f"  of which: team present, date null/unparseable : {n_date_null}")
+    print(f"Duplicates removed                      : {n_valid - n_silver}")
+    print(f"Rows written (Silver)                   : {n_silver}")
+    print(f"FTR inconsistent with goals (incl. null): {n_incoherent}")
 
     (silver.write.mode("overwrite").partitionBy("Season").parquet(args.silver))
-    print(f"\nSilver ecrit dans {args.silver}")
+    print(f"\nSilver written to {args.silver}")
     spark.stop()
 
 
