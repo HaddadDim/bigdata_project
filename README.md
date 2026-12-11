@@ -10,7 +10,7 @@
 - pandas
 - requests
 - Access to Onyxia S3 storage
--Environment variable FOOTBALL_BUCKET set to the bucket name given in "S3 Paths"
+- Environment variable FOOTBALL_BUCKET set to the bucket name given in "S3 Paths"
 
 ## Dataset
 - Name: Football-Data.co.uk Match Statistics
