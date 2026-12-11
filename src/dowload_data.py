@@ -1,9 +1,19 @@
+"""
+Raw data download (Bronze) - Football-Data.co.uk
 
+Downloads 15 CSV files (5 leagues x 3 seasons) into data/raw/ and writes an
+inventory file (manifest.csv) with row count, size and download date.
+
+Usage:
+  python src/download_data.py
+"""
+from datetime import datetime
 from pathlib import Path
-import requests
-import pandas as pd
 
-# Directory where raw datasets will be stored
+import pandas as pd
+import requests
+
+# Directory where the raw datasets are stored
 RAW_DIR = Path("data/raw")
 RAW_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -30,6 +40,7 @@ session.headers.update({
     "User-Agent": "BigDataFootballStudentProject/1.0"
 })
 
+download_date = datetime.now().isoformat(timespec="seconds")
 manifest = []
 total_bytes = 0
 
@@ -68,18 +79,17 @@ for season_name, season_code in SEASONS.items():
             "rows": len(df),
             "columns": len(df.columns),
             "size_bytes": file_size,
+            "download_date": download_date,
         })
 
-        print(
-            f"  Download successful: {len(df)} rows, "
-            f"{file_size:,} bytes"
-        )
+        print(f"  Download successful: {len(df)} rows, {file_size:,} bytes")
 
-# Generate a dataset inventory file
+# Write the dataset inventory file
 manifest_df = pd.DataFrame(manifest)
 manifest_df.to_csv(RAW_DIR / "manifest.csv", index=False)
 
 print("\nDownload completed successfully.")
+print(f"Download date: {download_date}")
 print(f"Number of datasets: {len(manifest)}")
 print(f"Total size: {total_bytes:,} bytes")
 print(f"Total size: {total_bytes / (1024 * 1024):.2f} MB")
